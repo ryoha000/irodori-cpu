@@ -178,7 +178,7 @@ bool check_extremes(const Kernels & fast, const Kernels & plain) {
 
 int main() {
     // A line at a time, so that a kernel this CPU cannot run shows where it stopped.
-    std::setvbuf(stdout, nullptr, _IOLBF, 0);
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
     bool ok = true, compared = false;
     for (const KernelSet & set : kernel_sets()) {
         if (std::string(set.name) == "plain") continue;

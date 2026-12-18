@@ -181,7 +181,7 @@ HTTP/1.1 を自前で書きます。speech.cpp が使っている cpp-httplib（
 - ARM のセットを作ったら、Linux arm64 と macOS arm64 の archive を足します。Linux arm64 は GitHub の arm64 ランナーでビルドします。
 - SHA256SUMS は1つのままなので、署名の手間は変わりません。install.sh と `update` は、OS と CPU に合わせて archive を選ぶようになります。
 - デメリット: CI と、リリースを確かめる手間が増えます。
-- Windows には対応しません。Windows では WSL2 で Linux 版を使ってもらいます。
+- このフォークでは [Windows x64 版](docs/windows.md)もビルドできます。上流の配布版は WSL2 から利用できます。
 
 ## 10. オプションの一覧
 

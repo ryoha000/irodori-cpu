@@ -6,6 +6,7 @@
 
 #include "error.h"
 #include "parallel.h"
+#include "scalar.h"
 #include "stages.h"
 #include "text-normalizer.h"
 
@@ -30,11 +31,11 @@ void rope_table(int64_t n, int64_t head_dim, float theta, std::vector<float> & c
     cos_t.resize((size_t) (n * half));
     sin_t.resize(cos_t.size());
     for (int64_t i = 0; i < half; i++) {
-        const float inv_freq = 1.0f / std::pow(theta, (float) (2 * i) / (float) head_dim);
+        const float inv_freq = 1.0f / scalar::pow(theta, (float) (2 * i) / (float) head_dim);
         for (int64_t p = 0; p < n; p++) {
             const float angle = (float) p * inv_freq;
-            cos_t[(size_t) (p * half + i)] = std::cos(angle);
-            sin_t[(size_t) (p * half + i)] = std::sin(angle);
+            cos_t[(size_t) (p * half + i)] = scalar::cos(angle);
+            sin_t[(size_t) (p * half + i)] = scalar::sin(angle);
         }
     }
 }
@@ -77,7 +78,7 @@ void attention(const std::vector<float> & q, const std::vector<float> & k, const
                 most = std::max(most, w[(size_t) j]);
             }
             double sum = 0;
-            for (int64_t j = lo; j <= hi; j++) sum += (w[(size_t) j] = std::exp(w[(size_t) j] - most));
+            for (int64_t j = lo; j <= hi; j++) sum += (w[(size_t) j] = scalar::exp(w[(size_t) j] - most));
             const float inv = (float) (1.0 / sum);
             float * yr = &y[(size_t) (r * width + h * head_dim)];
             std::fill(yr, yr + head_dim, 0.0f);
@@ -263,7 +264,7 @@ std::vector<float> TextEncoder::encode(const std::vector<int32_t> & ids, Conditi
         layer_norm(h, n, layers.norm(b + "ffn_norm"));
         std::vector<float> a = layers.apply(b + "ffn_act", h, n);
         const std::vector<float> g = layers.apply(b + "ffn_gate", h, n);
-        for (size_t i = 0; i < a.size(); i++) a[i] = 0.5f * a[i] * (1.0f + std::erf(a[i] * (float) M_SQRT1_2)) * g[i];
+        for (size_t i = 0; i < a.size(); i++) a[i] = 0.5f * a[i] * (1.0f + scalar::erf(a[i] * (float) M_SQRT1_2)) * g[i];
         const std::vector<float> d = layers.apply(b + "ffn_down", a, n);
         for (size_t i = 0; i < x.size(); i++) x[i] += d[i];
         if (hidden && l + 1 < layers_) hidden((int) l + 1, x);

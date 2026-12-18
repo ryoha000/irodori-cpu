@@ -8,15 +8,20 @@
 #include <cstdio>
 #include <cstring>
 #include <map>
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#else
 #include <netdb.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <poll.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#endif
 #include <stdexcept>
 #include <system_error>
-#include <sys/socket.h>
 #include <thread>
-#include <unistd.h>
 
 #include "error.h"
 #include "json.h"
@@ -32,6 +37,36 @@ constexpr int kSeconds = 30, kConnections = 64;
 constexpr size_t kBodies = 64 << 20;
 
 struct Closed {};
+
+#ifdef _WIN32
+constexpr Socket kInvalid = INVALID_SOCKET;
+void close_socket(Socket s) { closesocket(s); }
+
+void finish_reply(Socket s) {
+    // Closing with unread request data can reset the connection before the client receives the error.
+    if (shutdown(s, SD_SEND) != 0) return;
+    u_long nonblocking = 1;
+    if (ioctlsocket(s, FIONBIO, &nonblocking) != 0) return;
+    const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(100);
+    pollfd p{s, POLLRDNORM, 0};
+    char buf[8192];
+    for (int i = 0; i < 32 && std::chrono::steady_clock::now() < end; ++i) {
+        if (WSAPoll(&p, 1, 10) <= 0 || recv(s, buf, sizeof buf, 0) <= 0) break;
+    }
+}
+bool interrupted() { return WSAGetLastError() == WSAEINTR; }
+int wait_readable(pollfd & p, int ms) { return WSAPoll(&p, 1, ms); }
+#else
+constexpr Socket kInvalid = -1;
+void close_socket(Socket s) { ::close(s); }
+bool interrupted() { return errno == EINTR; }
+int wait_readable(pollfd & p, int ms) { return poll(&p, 1, ms); }
+#endif
+
+template <typename T>
+int set_option(Socket fd, int level, int opt, const T & value) {
+    return setsockopt(fd, level, opt, reinterpret_cast<const char *>(&value), sizeof value);
+}
 
 std::atomic<size_t> g_bodies{0};
 
@@ -55,10 +90,10 @@ private:
     size_t n_ = 0;
 };
 
-void output(int fd, const std::string & bytes) {
+void output(Socket fd, const std::string & bytes) {
     for (size_t i = 0; i < bytes.size();) {
-        const ssize_t n = ::send(fd, bytes.data() + i, bytes.size() - i, 0);
-        if (n < 0 && errno == EINTR) continue;
+        const auto n = ::send(fd, bytes.data() + i, (int) std::min<size_t>(bytes.size() - i, 1 << 20), 0);
+        if (n < 0 && interrupted()) continue;
         if (n <= 0) throw Closed{};
         i += (size_t) n;
     }
@@ -165,7 +200,7 @@ size_t admit(const Config & config, const Request & r, Fields & fields, Reply & 
     return n;
 }
 
-Request read_request(int fd, std::string & buffer, const Config & config, Reply & reply, Held & held) {
+Request read_request(Socket fd, std::string & buffer, const Config & config, Reply & reply, Held & held) {
     using namespace std::chrono;
     const auto deadline = steady_clock::now() + seconds(kSeconds);
     const auto more = [&] {
@@ -174,11 +209,11 @@ Request read_request(int fd, std::string & buffer, const Config & config, Reply 
         for (;;) {
             const auto ms = duration_cast<milliseconds>(deadline - steady_clock::now()).count();
             if (ms <= 0) throw Closed{};
-            const int events = poll(&p, 1, (int) ms);
-            if (events < 0 && errno == EINTR) continue;
+            const int events = wait_readable(p, (int) ms);
+            if (events < 0 && interrupted()) continue;
             if (events <= 0) throw Closed{};
-            const ssize_t n = recv(fd, bytes, sizeof bytes, 0);
-            if (n < 0 && errno == EINTR) continue;
+            const auto n = recv(fd, bytes, sizeof bytes, 0);
+            if (n < 0 && interrupted()) continue;
             if (n <= 0) throw Closed{};
             buffer.append(bytes, (size_t) n);
             return;
@@ -207,11 +242,15 @@ Request read_request(int fd, std::string & buffer, const Config & config, Reply 
     return request;
 }
 
-void connection(int fd, const Config & config, const Handler & handle) {
+void connection(Socket fd, const Config & config, const Handler & handle) {
+#ifdef _WIN32
+    const DWORD timeout = kSeconds * 1000;
+#else
     const timeval timeout{kSeconds, 0};
+#endif
     const int one = 1;
-    if (setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof timeout)) throw Closed{};
-    setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
+    if (set_option(fd, SOL_SOCKET, SO_SNDTIMEO, timeout)) throw Closed{};
+    set_option(fd, IPPROTO_TCP, TCP_NODELAY, one);
     std::string buffer;
     for (;;) {
         Held held;
@@ -231,7 +270,12 @@ void connection(int fd, const Config & config, const Handler & handle) {
             std::fprintf(stderr, "serve: %s\n", e.what());
             reply.fail({500, "The request failed", "", "internal"});
         }
-        if (reply.close) return;
+        if (reply.close) {
+#ifdef _WIN32
+            if (!read) finish_reply(fd);
+#endif
+            return;
+        }
     }
 }
 
@@ -257,8 +301,15 @@ const char * reason(int status) {
 
 bool Reply::disconnected() const {
     char b;
-    const ssize_t n = recv(fd_, &b, 1, MSG_PEEK | MSG_DONTWAIT);
+#ifdef _WIN32
+    pollfd p{fd_, POLLRDNORM, 0};
+    if (wait_readable(p, 0) <= 0) return false;
+    if (p.revents & (POLLERR | POLLHUP | POLLNVAL)) return true;
+    return recv(fd_, &b, 1, MSG_PEEK) == 0;
+#else
+    const auto n = recv(fd_, &b, 1, MSG_PEEK | MSG_DONTWAIT);
     return n == 0 || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR);
+#endif
 }
 
 void Reply::begin(int status, const std::string & type, const std::string & framing) {
@@ -315,39 +366,54 @@ void Reply::fail(const Error & e) {
 }
 
 void listen(const Config & config, const Handler & handle) {
+#ifdef _WIN32
+    WSADATA data{};
+    if (WSAStartup(MAKEWORD(2, 2), &data)) throw std::runtime_error("cannot initialize Winsock");
+    struct Cleanup { ~Cleanup() { WSACleanup(); } } cleanup;
+#endif
     addrinfo hints{}, * addresses = nullptr;
     hints.ai_socktype = SOCK_STREAM;
     hints.ai_family = AF_UNSPEC;
     const int error = getaddrinfo(config.host.c_str(), std::to_string(config.port).c_str(), &hints, &addresses);
     if (error) throw std::runtime_error("cannot resolve --host: " + std::string(gai_strerror(error)));
-    int server = -1;
+    Socket server = kInvalid;
     for (auto * addr = addresses; addr; addr = addr->ai_next) {
         server = socket(addr->ai_family, addr->ai_socktype, addr->ai_protocol);
-        if (server < 0) continue;
+        if (server == kInvalid) continue;
         const int one = 1;
-        setsockopt(server, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+#ifdef _WIN32
+        set_option(server, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, one);
+#else
+        set_option(server, SOL_SOCKET, SO_REUSEADDR, one);
+#endif
         if (!bind(server, addr->ai_addr, addr->ai_addrlen) && !::listen(server, kConnections)) break;
-        ::close(server);
-        server = -1;
+        close_socket(server);
+        server = kInvalid;
     }
     freeaddrinfo(addresses);
-    if (server < 0) throw std::runtime_error("cannot listen on " + config.host + ":" + std::to_string(config.port));
+    if (server == kInvalid) throw std::runtime_error("cannot listen on " + config.host + ":" + std::to_string(config.port));
     sockaddr_storage bound{};
     auto * address = reinterpret_cast<sockaddr *>(&bound);
     socklen_t size = sizeof bound;
     char port[32];
     if (getsockname(server, address, &size) || getnameinfo(address, size, nullptr, 0, port, sizeof port, NI_NUMERICSERV)) {
-        ::close(server);
+        close_socket(server);
         throw std::runtime_error("cannot read the bound port");
     }
+#ifndef _WIN32
     std::signal(SIGPIPE, SIG_IGN);
+#endif
     std::fprintf(stderr, "listening on %s:%s\n", config.host.c_str(), port);
     std::atomic<int> active{0};
     for (;;) {
-        const int fd = accept(server, nullptr, nullptr);
-        if (fd < 0) {
-            if (errno != EINTR) {
+        const Socket fd = accept(server, nullptr, nullptr);
+        if (fd == kInvalid) {
+            if (!interrupted()) {
+#ifdef _WIN32
+                std::fprintf(stderr, "accept: Winsock error %d\n", WSAGetLastError());
+#else
                 std::fprintf(stderr, "accept: %s\n", std::strerror(errno));
+#endif
                 std::this_thread::sleep_for(std::chrono::milliseconds(100));
             }
             continue;
@@ -362,7 +428,7 @@ void listen(const Config & config, const Handler & handle) {
                     } catch (const std::exception & e) {
                         std::fprintf(stderr, "connection: %s\n", e.what());
                     }
-                    ::close(fd);
+                    close_socket(fd);
                     active--;
                 }).detach();
                 continue;
@@ -375,7 +441,7 @@ void listen(const Config & config, const Handler & handle) {
             busy.close = true;
             busy.fail({503, "Too many connections", "", "server_busy"});
         } catch (const Closed &) {}
-        ::close(fd);
+        close_socket(fd);
     }
 }
 

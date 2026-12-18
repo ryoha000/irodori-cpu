@@ -3,8 +3,10 @@
 #include <cstdint>
 #include <new>
 
+#if !defined(_WIN32)
 #include <sys/mman.h>
 #include <unistd.h>
+#endif
 
 namespace irodori {
 #ifdef MADV_HUGEPAGE

@@ -6,6 +6,7 @@
 
 #include "linear.h"
 #include "parallel.h"
+#include "scalar.h"
 #include "stages.h"
 
 namespace irodori {
@@ -24,12 +25,12 @@ namespace {
 
 std::vector<float> timestep_embedding(float t, int64_t dim) {
     const int64_t half = dim / 2;
-    const float log_base = std::log(10000.0f);
+    const float log_base = scalar::log(10000.0f);
     std::vector<float> out((size_t) dim);
     for (int64_t i = 0; i < half; i++) {
-        const float frequency = 1000.0f * std::exp(-log_base * (float) i / (float) half);
-        out[(size_t) i] = std::cos(t * frequency);
-        out[(size_t) (half + i)] = std::sin(t * frequency);
+        const float frequency = 1000.0f * scalar::exp(-log_base * (float) i / (float) half);
+        out[(size_t) i] = scalar::cos(t * frequency);
+        out[(size_t) (half + i)] = scalar::sin(t * frequency);
     }
     return out;
 }
@@ -38,7 +39,7 @@ const char * const kSectionWeights[] = {"text", "text", "speaker", "speaker", "c
 
 /** RoPE's angle of pair j of a head of `head_dim` at position `at`, as the DiT's table and the prefix's keys take it. */
 float rope_angle(float theta, int64_t j, int64_t head_dim, int64_t at) {
-    return (float) at * std::pow(theta, -2.0f * (float) j / (float) head_dim);
+    return (float) at * scalar::pow(theta, -2.0f * (float) j / (float) head_dim);
 }
 
 }  // namespace
@@ -155,8 +156,8 @@ const std::vector<Dit::Modulation> & Dit::modulation(float t, float delta) {
         m.ffn_shift = part(b + "ffn_ada.shift", 0);
         m.ffn_scale = part(b + "ffn_ada.scale", 1);
         m.ffn_gate = part(b + "ffn_ada.gate", 2);
-        for (float & v : m.attn_gate) v = std::tanh(v);
-        for (float & v : m.ffn_gate) v = std::tanh(v);
+        for (float & v : m.attn_gate) v = scalar::tanh(v);
+        for (float & v : m.ffn_gate) v = scalar::tanh(v);
     }
     // A request's steps visit each time once; the map holds one sentence's.
     if (modulations_.size() > 256) modulations_.clear();
@@ -204,7 +205,7 @@ Dit::Prepared Dit::prepare(const Conditions & c) {
                     float * v = &ks[(size_t) ((t * heads_ + h) * head_dim)];
                     for (int64_t j = 0; j < head_dim / 2; j++) {
                         const float angle = rope_angle(theta_, j, head_dim, t * c.prefix_patch);
-                        const float cs = std::cos(angle), sn = std::sin(angle), x0 = v[2 * j], x1 = v[2 * j + 1];
+                        const float cs = scalar::cos(angle), sn = scalar::sin(angle), x0 = v[2 * j], x1 = v[2 * j + 1];
                         v[2 * j] = x0 * cs - x1 * sn;
                         v[2 * j + 1] = x0 * sn + x1 * cs;
                     }
@@ -231,8 +232,8 @@ std::vector<float> Dit::velocity(const std::vector<float> & x_in, int64_t s, Ste
             float * rp = &rope_[(size_t) (f * head_dim)];
             for (int64_t j = 0; j < head_dim / 2; j++) {
                 const float angle = rope_angle(theta_, j, head_dim, p.target_start + f);
-                rp[2 * j] = std::cos(angle);
-                rp[2 * j + 1] = std::sin(angle);
+                rp[2 * j] = scalar::cos(angle);
+                rp[2 * j + 1] = scalar::sin(angle);
             }
         }
         rope_frames_ = s;

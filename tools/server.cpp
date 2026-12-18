@@ -34,7 +34,7 @@ std::string api_key(const std::string & path) {
     if (path.empty()) {
         key = env;
     } else {
-        std::ifstream file(path);
+        std::ifstream file(std::filesystem::u8path(path));
         if (!file) throw std::runtime_error("cannot open --api-key-file");
         key.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
         if (!key.empty() && key.back() == '\n') key.pop_back();
@@ -49,16 +49,22 @@ std::string api_key(const std::string & path) {
 void register_voices(CommandLine & o) {
     namespace fs = std::filesystem;
     if (o.voices.count("none")) throw std::runtime_error("the voice name none is reserved");
-    fs::path dir = o.voices_dir;
+    fs::path dir = fs::u8path(o.voices_dir);
     if (dir.empty()) {
+#ifdef _WIN32
+        const wchar_t * home = _wgetenv(L"LOCALAPPDATA");
+        if (!home || !*home) return;
+        dir = fs::path(home) / "irodori-cpu/voices";
+#else
         const char * home = std::getenv("HOME");
         if (!home || !*home) return;
         dir = fs::path(home) / ".local/share/irodori-cpu/voices";
+#endif
         if (!fs::exists(dir)) return;
     }
     for (const auto & entry : fs::directory_iterator(dir)) {
         const auto & file = entry.path();
-        if (file.extension() == ".gguf" && entry.is_regular_file()) o.voices.emplace(file.filename().string(), file.string());
+        if (file.extension() == ".gguf" && entry.is_regular_file()) o.voices.emplace(file.filename().u8string(), file.u8string());
     }
 }
 

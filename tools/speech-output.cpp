@@ -1,5 +1,13 @@
 #include "speech-output.h"
 
+#ifdef _WIN32
+#include <fcntl.h>
+#include <filesystem>
+#include <io.h>
+#include <random>
+#include <sys/stat.h>
+#endif
+
 #include "error.h"
 #include "json.h"
 #include "wav.h"
@@ -44,7 +52,21 @@ void SpeechOutput::write(const float * samples, size_t n) {
     if (samples_ * 2 > UINT32_MAX - 36) throw RequestError("out_of_range", "Speech too long for a WAVE file", "input");
     // An ordinary WAVE file needs an exact length before the first sample. Keep long paragraphs off the heap.
     if (!file_ && samples_ * 2 > 8 * 1024 * 1024) {
+#ifdef _WIN32
+        // The CRT tmpfile tries the drive root, which is usually unwritable.
+        std::random_device random;
+        const auto dir = std::filesystem::temp_directory_path();
+        for (int i = 0; i < 8 && !file_; ++i) {
+            auto name = dir / ("irodori-" + std::to_string(random()) + ".tmp");
+            const int fd = _wopen(name.c_str(), _O_RDWR | _O_CREAT | _O_EXCL | _O_BINARY | _O_TEMPORARY | _O_NOINHERIT,
+                                  _S_IREAD | _S_IWRITE);
+            if (fd < 0) continue;
+            file_.reset(_fdopen(fd, "w+b"));
+            if (!file_) _close(fd);
+        }
+#else
         file_.reset(std::tmpfile());
+#endif
         if (!file_) throw std::runtime_error("cannot create a temporary WAVE file");
         bytes.insert(0, buffered_);
         std::string().swap(buffered_);

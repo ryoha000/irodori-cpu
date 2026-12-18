@@ -38,6 +38,8 @@ One request makes up to 60 s of speech. A longer text is read a sentence at a ti
 
 ## Install
 
+For Windows x64 builds of this fork, see [Windows setup and usage](docs/windows.md) (Japanese).
+
 On x86-64 or arm64 Linux (glibc 2.34 or later) or a Mac with Apple silicon (macOS 11 or later), this installs it as `~/.local/bin/irodori-cpu`. Linux arm64 and the Mac are supported from 0.2.0.
 
 ```sh

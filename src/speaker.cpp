@@ -5,6 +5,8 @@
 #include <stdexcept>
 #include <string>
 
+#include "scalar.h"
+
 namespace irodori {
 
 /*
@@ -62,8 +64,8 @@ std::vector<float> LatentEncoder::states(const std::vector<float> & latent) cons
             for (int64_t h = 0; h < heads_; h++) {
                 float * v = &a[(size_t) (r * dim_ + h * head_dim)];
                 for (int64_t j = 0; j < head_dim / 2; j++) {
-                    const float angle = (float) r * std::pow(theta_, -2.0f * (float) j / (float) head_dim);
-                    const float c = std::cos(angle), s = std::sin(angle), x0 = v[2 * j], x1 = v[2 * j + 1];
+                    const float angle = (float) r * scalar::pow(theta_, -2.0f * (float) j / (float) head_dim);
+                    const float c = scalar::cos(angle), s = scalar::sin(angle), x0 = v[2 * j], x1 = v[2 * j + 1];
                     v[2 * j] = x0 * c - x1 * s;
                     v[2 * j + 1] = x0 * s + x1 * c;
                 }

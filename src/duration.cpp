@@ -8,6 +8,7 @@
 #include <variant>
 
 #include "error.h"
+#include "scalar.h"
 
 namespace irodori {
 
@@ -40,7 +41,7 @@ std::string number(double v) {
     return s;
 }
 
-float softplus(float v) { return v > 20.0f ? v : std::log1p(std::exp(v)); }
+float softplus(float v) { return v > 20.0f ? v : scalar::log1p(scalar::exp(v)); }
 
 }  // namespace
 
@@ -239,7 +240,7 @@ std::vector<float> Duration::token_frames(const std::vector<int32_t> & ids, cons
         for (size_t j = 0; j < a.size(); j++) a[j] = silu(a[j]) * u[j];
         const std::vector<float> d = linears_.apply(b + "ffn_down", a, tokens);
         for (int64_t r = 0; r < tokens; r++) {
-            for (int64_t c = 0; c < dim; c++) h[(size_t) (r * dim + c)] += d[(size_t) (r * dim + c)] * std::tanh(mod[(size_t) (2 * dim + c)]);
+            for (int64_t c = 0; c < dim; c++) h[(size_t) (r * dim + c)] += d[(size_t) (r * dim + c)] * scalar::tanh(mod[(size_t) (2 * dim + c)]);
         }
     }
     std::vector<float> frames = linears_.apply("duration.out_proj.weight", rms(h, tokens, "duration.out_norm"), tokens);
@@ -250,7 +251,7 @@ std::vector<float> Duration::token_frames(const std::vector<int32_t> & ids, cons
         for (size_t i = 0; i < frames.size(); i++) {
             float log_rate = 0;
             for (const std::vector<int> & source : t.scope_source) log_rate += source[i] >= 0 ? alpha[(size_t) source[i]] : 0.0f;
-            frames[i] = frames[i] * std::exp(std::min(max_log_rate_, std::max(-max_log_rate_, log_rate)));
+            frames[i] = frames[i] * scalar::exp(std::min(max_log_rate_, std::max(-max_log_rate_, log_rate)));
         }
     }
     std::vector<float> units;
@@ -292,7 +293,7 @@ Length Duration::length(const LengthOptions & o, float predicted_sum, bool conti
         const int64_t samples = std::max<int64_t>(1, (int64_t) (o.seconds / o.speed * sample_rate_));
         return {(int) ((samples + hop_ - 1) / hop_), samples};
     }
-    const float predicted = std::expm1(std::log1p(std::max(predicted_sum, 0.0f)));
+    const float predicted = scalar::expm1(scalar::log1p(std::max(predicted_sum, 0.0f)));
     const double seconds_per_frame = (double) hop_ / sample_rate_;
     const bool own_rate = o.duration_scale == 1 && o.speed == 1;
     const double frames = std::nearbyint((double) predicted * (o.duration_scale / o.speed));

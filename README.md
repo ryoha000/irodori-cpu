@@ -38,6 +38,8 @@ irodori-cpu は、日本語の音声合成モデル [Irodori-TTS](https://github
 
 ## インストール
 
+このフォークで Windows x64 を使う場合は、[Windows 版のビルドと使い方](docs/windows.md)を参照してください。
+
 x86-64 か arm64 の Linux(glibc 2.34 以降)か、Apple シリコンの Mac(macOS 11 以降)で次のコマンドを実行すると、`~/.local/bin/irodori-cpu` に入ります。Linux の arm64 と Mac には 0.2.0 から対応します。
 
 ```sh

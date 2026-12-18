@@ -8,6 +8,7 @@
 
 #include "gguf.h"
 #include "kernels.h"
+#include "scalar.h"
 
 namespace irodori {
 
@@ -74,6 +75,6 @@ inline void rms_norm(float * x, int64_t rows, int64_t n, float eps) {
     }
 }
 
-inline float silu(float x) { return x / (1.0f + std::exp(-x)); }
+inline float silu(float x) { return x / (1.0f + scalar::exp(-x)); }
 
 }  // namespace irodori

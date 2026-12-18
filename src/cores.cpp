@@ -13,6 +13,9 @@
 #include <sched.h>
 #elif defined(__APPLE__)
 #include <sys/sysctl.h>
+#elif defined(_WIN32)
+#include <vector>
+#include <windows.h>
 #endif
 
 namespace irodori {
@@ -86,6 +89,22 @@ int default_threads(std::string & why) {
     if (sysctlbyname("hw.physicalcpu", &n, &size, nullptr, 0) == 0 && n > 0) {
         why = std::to_string(n) + " physical cores";
         return n;
+    }
+#elif defined(_WIN32)
+    DWORD bytes = 0;
+    GetLogicalProcessorInformation(nullptr, &bytes);
+    std::vector<SYSTEM_LOGICAL_PROCESSOR_INFORMATION> info(bytes / sizeof(SYSTEM_LOGICAL_PROCESSOR_INFORMATION));
+    DWORD_PTR allowed = 0, system = 0;
+    if (GetProcessAffinityMask(GetCurrentProcess(), &allowed, &system) &&
+        GetLogicalProcessorInformation(info.data(), &bytes)) {
+        int n = 0;
+        for (const auto & cpu : info) {
+            if (cpu.Relationship == RelationProcessorCore && (cpu.ProcessorMask & allowed)) ++n;
+        }
+        if (n > 0) {
+            why = std::to_string(n) + " physical cores";
+            return n;
+        }
     }
 #endif
     const unsigned n_any = std::thread::hardware_concurrency();

@@ -3,19 +3,26 @@
 #include <cstring>
 #include <stdexcept>
 
+#ifdef _WIN32
+#include <filesystem>
+#include <windows.h>
+#else
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#endif
 
 namespace irodori {
 
 namespace {
 
+#ifndef _WIN32
 uintptr_t page_size() {
     static const uintptr_t page = (uintptr_t) sysconf(_SC_PAGESIZE);
     return page;
 }
+#endif
 
 enum : uint32_t {
     kU8 = 0, kI8, kU16, kI16, kU32, kI32, kF32, kBool, kString, kArray, kU64, kI64, kF64,
@@ -140,6 +147,23 @@ const Q8Block * Tensor::q8_0() const {
 }
 
 Gguf::Gguf(const std::string & path) : path_(path) {
+#ifdef _WIN32
+    HANDLE file = CreateFileW(std::filesystem::u8path(path).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE,
+                              nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) throw std::runtime_error("cannot open " + path);
+    LARGE_INTEGER bytes{};
+    if (!GetFileSizeEx(file, &bytes) || bytes.QuadPart <= 0) {
+        CloseHandle(file);
+        throw std::runtime_error("cannot stat " + path);
+    }
+    size_ = (size_t) bytes.QuadPart;
+    HANDLE mapping = CreateFileMappingW(file, nullptr, PAGE_READONLY, 0, 0, nullptr);
+    CloseHandle(file);
+    if (!mapping) throw std::runtime_error("cannot map " + path);
+    map_ = MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, 0);
+    CloseHandle(mapping);
+    if (!map_) throw std::runtime_error("cannot read mapping of " + path);
+#else
     const int fd = open(path.c_str(), O_RDONLY);
     if (fd < 0) throw std::runtime_error("cannot open " + path);
     struct stat st;
@@ -154,6 +178,17 @@ Gguf::Gguf(const std::string & path) : path_(path) {
         map_ = nullptr;
         throw std::runtime_error("cannot map " + path);
     }
+#endif
+    try {
+        parse();
+    } catch (...) {
+        unmap();
+        throw;
+    }
+}
+
+void Gguf::parse() {
+    const auto & path = path_;
     const auto * base = static_cast<const uint8_t *>(map_);
     Reader r(base, size_, path_);
     if (r.get<uint32_t>() != 0x46554747) throw std::runtime_error(path + " is not a GGUF file");
@@ -194,7 +229,21 @@ Gguf::Gguf(const std::string & path) : path_(path) {
     }
 }
 
-Gguf::~Gguf() {
+Gguf::~Gguf() { unmap(); }
+
+#ifdef _WIN32
+void Gguf::unmap() { UnmapViewOfFile(map_); }
+
+// A read-only mapped view cannot be decommitted one tensor at a time. Let Windows manage its working set.
+void Gguf::release(const Tensor &) const {}
+void Gguf::read_rows_only(const Tensor &) const {}
+
+void Gguf::prefetch(const void * data, size_t bytes) const {
+    WIN32_MEMORY_RANGE_ENTRY range{const_cast<void *>(data), bytes};
+    PrefetchVirtualMemory(GetCurrentProcess(), 1, &range, 0);
+}
+#else
+void Gguf::unmap() {
     if (map_) munmap(map_, size_);
 }
 
@@ -227,6 +276,8 @@ void Gguf::read_rows_only(const Tensor & t) const {
     const uintptr_t end = ((uintptr_t) t.data + t.bytes + page - 1) & ~(page - 1);
     if (madvise((void *) begin, end - begin, MADV_RANDOM) != 0) throw std::runtime_error("cannot advise the pages of " + t.name);
 }
+
+#endif
 
 const Tensor & Gguf::tensor(const std::string & name) const {
     const auto it = tensors_.find(name);

@@ -23,8 +23,12 @@ there. Without access to it, give the numbers in the commit's body.
   its CER, becomes the default. One that rounds more becomes a part of `--precision`. One that computes something else
   (fewer steps, a continuation, a distilled codec decoder) is an option of its own, by speech.cpp's name, and off by
   default; a request without it gives the same audio, byte for byte.
-- Which model for what (2026-12-17): v5-Small-MF is the default. PDD2 runs about 1.26 times as fast but slurs long
-  continuations. PDD4 runs at MF's speed and is there for accuracy and voice captions, not speed.
+- Which model for what (2026-12-20): v5-Small-MF is the default. On Muse's EPYC 9D25, PDD2 ran 1.23 times as fast
+  as MF with the original decoder and 1.60 times as fast with fast-24k. It slurs long continuations. Use PDD4
+  for accuracy and voice captions.
+- The reading skill's `read-aloud.py` prefers MF with `fast-24k` and offers `--original` for full bandwidth.
+  Keep voice candidates and the CLI, worker and server defaults on the original decoder. The worker always sends
+  48 kHz PCM. The fast decoder runs at f32 even when the rest of the model uses int8.
 - Kept as they are: no external dependency, models pinned by revision and SHA-256, child processes started by
   posix_spawn without a shell, and CI without `pull_request_target` or caches.
 
@@ -57,8 +61,11 @@ Build with `cmake -B build && cmake --build build -j`.
 - Muse's VM: 4 vCPU but about 1.5 CPUs of work, so it runs with `--threads 2 --precision int8`. The host is an AMD
   EPYC 9D25 or an Intel Xeon 8321HC. All processes together get about 5.5 GiB. Only `/home/hatch` survives a
   replacement. It runs as root behind a proxy: keep its environment, and give tar `--no-same-owner`.
-- The development machine: a GCP `c4d-highcpu-4` (Zen 5, 2 cores with SMT). CPUs 0 and 2 are one core, so two cores
-  are `taskset -c 0,1`. `CPUQuota=150%` with 2 threads stands for Muse. Stop it after use.
+- For cloud tests, prefer AWS EC2 in Tokyo (`ap-northeast-1`). Run the usual x86 benchmarks on a `c8a.xlarge`
+  (Zen 5, 4 physical cores, no SMT) with default tenancy and no other workloads. Check the CPU topology with
+  `lscpu -e` and stop the instance after use.
+- Earlier GCP `c4d-highcpu-4` runs used 2 physical cores with SMT. Rerun the baseline on AWS before judging a
+  change. On either machine, 2 threads on separate cores under `CPUQuota=150%` approximate Muse's CPU allowance.
 
 ## Measuring
 

@@ -48,6 +48,14 @@ def main(binary, model):
                 for name in ["test", voice.name]:
                     data = dict(body, voice=name, input=text, response_format="pcm", sample_rate=48000)
                     assert success(request(conn, body=data), "audio/pcm") == expected
+                options = json.loads(subprocess.check_output([binary, "options", model, "--json"]))["options"]
+                if any(o["name"] == "codec_decoder" and "fast-24k" in o["choices"] for o in options):
+                    fast = dict(data, codec_decoder="fast-24k")
+                    converted = success(request(conn, body=fast), "audio/pcm")
+                    assert len(converted) == len(expected) and converted != expected
+                    native = success(request(conn, body=dict(fast, sample_rate=24000)), "audio/pcm")
+                    assert native == memoryview(converted).cast("h")[::2].tobytes()
+                    print("Fast Decoder returned matching 24 and 48 kHz PCM")
                 del data["sample_rate"]
                 data["response_format"] = "wav"
                 assert api["pcm"](success(request(conn, body=data), "audio/wav")) == expected

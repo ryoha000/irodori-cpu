@@ -26,6 +26,12 @@ $model = .\build\irodori-cpu.exe pull irodori-tts-v5-pdd4
 
 [HTTP API](serve.md) では `voice` に `sample` を指定します。`--voices-dir` の既定値は`%LOCALAPPDATA%\irodori-cpu\voices` です。[worker](worker.md) の標準入出力には UTF-8 の JSON Lines を使います。PDD4 のモデルを使う結合テストは `python -X utf8 tests/native-check.py .\build\irodori-cpu.exe $model` で実行できます。
 
+## Fast Decoder を試す
+
+`irodori-cpu.exe pull fast-24k` で約 37 MB の重みを取得し、サーバーを起動し直します。上の例で `serve` の末尾に `--codec-decoder fast-24k` を付けると、[Fast Decoder](options.md#音声を作る-decoder-を選ぶ) を使います。通常の音声と聴き比べるには、起動時の指定を省き、HTTP リクエストの `codec_decoder` に `original` または `fast-24k` を指定してください。
+
+Fast Decoder の出力は 24 kHz です。48 kHz の PCM を受け取るアプリでは `"response_format":"pcm","sample_rate":48000` を指定してください。変換後も 12 kHz より高い音は入りません。
+
 ## WSL2 で同じ波形を確かめる
 
 Windows の UCRT と Linux の glibc は、単精度の指数関数などで丸めが異なることがあります。量子化でその差が広がるため、`IRODORI_PORTABLE_MATH=ON` では一部の関数だけを倍精度で計算してから単精度に戻します。Windows の既定値は ON です。Linux と macOS の既定値は従来の出力を保つため OFF です。上流の配布バイナリと同じ波形になる保証はありません。
